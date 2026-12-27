@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flick Sens</title>
+<style>
+  :root { color-scheme: dark; --bg:#15181c; --panel:#1f242a; --line:#39414a; --text:#eef1f4; --dim:#a4adb7; --accent:#ffb454; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, sans-serif; }
+  .screen { display:none; min-height:100vh; padding:40px 20px; }
+  .screen.on { display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .col { width:100%; max-width:560px; }
+  h1 { font-size:32px; margin:0 0 20px; }
+  p { margin:0 0 16px; }
+  .dim { color:var(--dim); font-size:14px; }
+  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px 18px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button.main { background:var(--accent); border-color:var(--accent); color:#1b1405; font-weight:600; }
+  button:disabled { color:var(--dim); cursor:default; }
+  .big { font-size:20px; padding:16px 56px; }
+  .fields { display:flex; gap:16px; margin-bottom:8px; }
+  label { flex:1; font-size:14px; color:var(--dim); }
+  input { display:block; width:100%; margin-top:4px; font:inherit; font-size:18px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:10px 12px; }
+  .modes { display:grid; gap:8px; margin:20px 0; }
+  .modes button { display:flex; justify-content:space-between; align-items:center; gap:16px; text-align:left; }
+  .modes small { display:block; font-size:14px; color:var(--dim); }
+  .modes .state { white-space:nowrap; font-size:14px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; margin-top:20px; }
+  .err { color:#ff9b8a; min-height:24px; margin:0; }
+  #game { position:fixed; inset:0; display:none; background:#6f695e; cursor:none; }
+  #game.on { display:block; }
+  #sens-out { font-size:44px; font-weight:700; line-height:1.15; margin:0 0 8px; font-variant-numeric:tabular-nums; }
+  #plot { display:block; width:100%; height:200px; background:var(--panel); border-radius:6px; margin:20px 0 6px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td, th { text-align:left; padding:7px 8px 7px 0; border-bottom:1px solid var(--line); font-weight:400; }
+  #stats td:last-child, .hist td, .hist th { text-align:right; }
+  .hist td:first-child, .hist th:first-child { text-align:left; }
+  th { color:var(--dim); font-size:14px; }
+  h2 { font-size:18px; margin:28px 0 6px; }
+</style>
+</head>
+<body>
+
+<section class="screen on" id="home">
+  <h1>Flick Sens</h1>
+  <button class="main big" id="start">Calculate sensitivity</button>
+</section>
+
+<section class="screen" id="menu"><div class="col">
+  <h1>Calculate sensitivity</h1>
+  <div class="fields">
+    <label>Valorant sensitivity<input id="sens" inputmode="decimal" autocomplete="off"></label>
+  </div>
+  <p class="dim" id="cm"></p>
+  <p class="err" id="err" role="alert"></p>
+  <p>Play all three on the same sens. You get one shot per dot, then it resets. Shoot the moment you land and don't fix a miss first, because the miss is what gets measured.</p>
+  <div class="modes" id="modes"></div>
+  <button id="check">Check that the turn speed matches Valorant</button>
+  <button id="tune-open" style="margin-top:8px">Fine-tune by feel</button>
+  <h2>Log file on GitHub</h2>
+  <p class="dim">The site adds each result to sensitivity-log.csv in your repo, and reads that file to work out your next sens. The token stays in this browser. Make a fine-grained one that covers only this repo, with Contents set to Read and write.</p>
+  <div class="fields">
+    <label>Repo<input id="repo" placeholder="username/repo" autocomplete="off" spellcheck="false"></label>
+    <label>Token<input id="token" type="password" autocomplete="off"></label>
+  </div>
+  <div class="row" style="margin-top:12px"><button id="connect">Connect</button><button id="forget">Forget token</button></div>
+  <p class="dim log" role="status" style="margin-top:12px"></p>
+</div></section>
+
+<canvas id="game"></canvas>
+
+<section class="screen" id="tune"><div class="col">
+  <p class="dim" id="t-label" style="margin:0"></p>
+  <h1 id="t-title"></h1>
+  <p id="t-text"></p>
+  <div id="t-play">
+    <div class="modes"><button data-side="low"></button><button data-side="high"></button></div>
+    <p>Which one felt better?</p>
+    <div class="row" style="margin-top:0"><button data-pick="low">Lower</button><button data-pick="high">Higher</button><button data-pick="same">No difference</button></div>
+  </div>
+  <p class="err" id="t-err" role="alert"></p>
+  <p class="dim log" role="status"></p>
+  <div class="row"><button class="main" id="t-test">Test it in all three modes</button><button id="t-back">Menu</button></div>
+</div></section>
+
+<section class="screen" id="results"><div class="col">
+  <p class="dim" id="label" style="margin:0"></p>
+  <p id="sens-out"></p>
+  <p id="why"></p>
+  <p class="dim log" role="status"></p>
+  <table id="three"><tbody></tbody></table>
+  <div class="row"><button class="main" id="go"></button><button id="tune-go">Fine-tune by feel</button><button id="same">Redo this mode</button><button id="back">Menu</button></div>
+  <h2 id="last"></h2>
+  <canvas id="plot"></canvas>
+  <p class="dim">Each dot is one shot. The circle is dead center on the head, and every flick comes in from the left, so dots to the right went too far.</p>
+  <table><tbody id="stats"></tbody></table>
+  <div id="past"><h2>Past results</h2>
+  <table class="hist"><thead><tr><th>Sens</th><th>DPI</th><th>Landing</th><th>Hits</th><th>Result</th></tr></thead><tbody id="hist"></tbody></table>
+  <div class="row"><button id="clear">Clear past results</button></div></div>
+</div></section>
+
+<script>
+// ---------- Settings you may want to change ----------
+const DPI = 800;           // your mouse
+const YAW = 0.07;          // Valorant: degrees turned per mouse count at sens 1
+const HFOV = 103;          // Valorant horizontal field of view, degrees
+const HEAD_M = 0.23;       // head width in metres: about 17 px at 10 m on 1920 wide
+const MIN_PX = 5;          // never draw a head smaller than this (on 1920 wide)
+const TARGETS = 25;        // targets per mode
+const DISTANCES = [[10, 20], [15, 30], [20, 25], [30, 17], [40, 8]]; // [metres, how often in %]
+const RUN = 5.4, WALK = 3; // your speed in m/s, and with Shift held
+const MICRO = { angle: [1.2, 5], metres: [20, 40] }; // degrees from the crosshair, distance
+const TUNE_STEPS = [0.10, 0.05, 0.025]; // fine-tuning: how far apart to try, narrowing each round
+const TUNE_TARGETS = 15;   // dots per fine-tuning try
+const EYE = 1.6;           // eye height, metres
+const CROSS = { length: 4, thickness: 2, gap: 0, color: '#fff' }; // 0;P;h;0;f;0;0l;4;0o;0;0a;1;0f;0;1b;0
+
+const MODES = {
+  move:  { name: 'Move and aim', info: 'Move with WASD while you aim at dots around you.' },
+  flick: { name: 'Flicks', info: 'Stand still. Dots appear anywhere on the screen.' },
+  micro: { name: 'Micro-adjustments', info: 'Stand still. Small, far dots appear close to your crosshair.' },
+};
+const ORDER = Object.keys(MODES);
+
+const $ = id => document.getElementById(id);
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+let cfg = { sens: load('fs-cfg', { sens: '' }).sens, dpi: DPI };
+let done = load('fs-done', {});        // finished modes at the current sens
+let history = load('fs-history', []);
+let game = null, W = 0, H = 0, F = 1, raw = true, goAction = null, lastMode = 'move';
+const keys = new Set();
+const cv = $('game'), cx = cv.getContext('2d');
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+  cv.classList.toggle('on', id === 'game');
+  if (id === 'menu') drawModes();
+  scrollTo(0, 0);
+}
+const cm360 = () => 360 * 2.54 / (cfg.dpi * cfg.sens * YAW);
+const landing = r => { const p = (r - 1) * 100; return Math.abs(p) < 0.5 ? 'on target' : `${Math.abs(p).toFixed(0)}% ${p > 0 ? 'too far' : 'short'}`; };
+
+// ---------- Menu ----------
+$('sens').value = cfg.sens;
+function readFields() {
+  const c = { sens: Number($('sens').value.replace(',', '.')), dpi: DPI };
+  const ok = c.sens > 0 && c.sens <= 10;
+  if (ok && (c.sens !== cfg.sens)) { done = {}; save('fs-done', done); } // new sens, new measurements
+  if (ok) { cfg = c; save('fs-cfg', cfg); }
+  $('cm').textContent = ok ? `At ${DPI} DPI, a full turn takes ${cm360().toFixed(1)} cm of mouse movement` : '';
+  return ok;
+}
+$('modes').innerHTML = ORDER.map((m, i) => `<button data-mode="${m}"><span>${i + 1}. ${MODES[m].name}<small>${MODES[m].info}</small></span><span class="state"></span></button>`).join('');
+function drawModes() { // only change the labels: replacing the buttons mid-click would lose the click
+  ORDER.forEach((m, i) => { $('modes').children[i].lastChild.textContent = done[m] ? 'Done: ' + landing(done[m].r) : TARGETS + ' targets'; });
+}
+readFields(); drawModes();
+$('sens').onchange = () => { readFields(); drawModes(); };
+$('sens').oninput = () => { $('err').textContent = ''; };
+$('start').onclick = $('back').onclick = () => show('menu');
+$('modes').onclick = e => { const b = e.target.closest('button'); if (b) begin(b.dataset.mode); };
+$('check').onclick = () => begin('check');
+
+// ---------- Starting: lock the mouse, asking for raw input ----------
+async function begin(mode, trial = null) {
+  if (!readFields()) {
+    show('menu'); $('err').textContent = 'Enter your Valorant sens first.';
+    return;
+  }
+  $('err').textContent = '';
+  keys.clear();
+  show('game');
+  game = { mode, trial, sens: trial ? trial.sens : cfg.sens, goal: trial ? TUNE_TARGETS : TARGETS, yaw: 0, pitch: 0, x: 0, z: 0, vx: 0, vz: 0, t: performance.now(), target: null, flash: null, shots: [], path: [], lastMove: 0, spawnAt: Infinity };
+  try {
+    raw = true;
+    try {
+      const p = cv.requestPointerLock({ unadjustedMovement: true });
+      if (p) await p; else raw = false;
+    } catch (e) {
+      if (e.name !== 'NotSupportedError') throw e;
+      raw = false;
+      await cv.requestPointerLock();
+    }
+    // Full screen, and keep Ctrl+W from closing the tab where the browser allows it
+    const el = document.documentElement;
+    if (el.requestFullscreen) el.requestFullscreen().then(() => navigator.keyboard?.lock?.(['KeyW', 'KeyA', 'KeyS', 'KeyD'])).catch(() => {});
+    resize();
+    game.spawnAt = performance.now() + 1200;
+    requestAnimationFrame(frame);
+  } catch (e) {
+    game = null; leaveFull(); show(trial ? 'tune' : 'menu');
+    $(trial ? 't-err' : 'err').textContent = "The browser didn't let the page hold your mouse. Wait two seconds and try again.";
+  }
+}
+function leaveFull() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && game) { const back = game.trial ? 'tune' : 'menu'; game = null; leaveFull(); show(back); }
+});
+addEventListener('beforeunload', e => { if (game) e.preventDefault(); });
+addEventListener('blur', () => keys.clear());
+addEventListener('keydown', e => { if (game) { keys.add(e.code); if (e.code !== 'Escape') e.preventDefault(); } });
+addEventListener('keyup', e => keys.delete(e.code));
+function resize() {
+  const d = devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * d); cv.height = Math.round(H * d);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  cx.setTransform(d, 0, 0, d, 0, 0);
+  F = W / 2 / Math.tan(rad(HFOV / 2));
+}
+addEventListener('resize', () => { if (game) resize(); });
+
+// ---------- World ----------
+// x is right, y is up from eye height, z is forward. Yaw 0 looks along z.
+function cam(x, y, z) {
+  const a = rad(game.yaw), q = rad(game.pitch), dx = x - game.x, dz = z - game.z;
+  const rx = dx * Math.cos(a) - dz * Math.sin(a), rz = dx * Math.sin(a) + dz * Math.cos(a);
+  return [rx, y * Math.cos(q) - rz * Math.sin(q), rz * Math.cos(q) + y * Math.sin(q)];
+}
+const flat = c => ({ x: W / 2 + F * c[0] / c[2], y: H / 2 - F * c[1] / c[2] });
+const project = t => { const c = cam(t.x, t.y, t.z); return c[2] > 0.05 ? flat(c) : null; };
+const headR = t => Math.max(F * HEAD_M / 2 / t.m, W * MIN_PX / 2 / 1920);
+
+// Direction and distance of a target from where you stand now
+function aimAt(t) {
+  const dx = t.x - game.x, dz = t.z - game.z, g = Math.hypot(dx, dz);
+  let yaw = deg(Math.atan2(dx, dz));
+  yaw += Math.round((game.yaw - yaw) / 360) * 360;
+  t.yaw = yaw; t.pitch = deg(Math.atan2(t.y, g)); t.m = Math.hypot(g, t.y);
+}
+function step(now) {
+  const dt = Math.min(50, now - game.t) / 1000; game.t = now;
+  if (game.mode === 'move') {
+    const f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0), r = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    const n = Math.hypot(f, r) || 1, v = keys.has('ShiftLeft') ? WALK : RUN, a = rad(game.yaw), ease = 1 - Math.exp(-dt / 0.05);
+    game.vx += ((r * Math.cos(a) + f * Math.sin(a)) / n * v - game.vx) * ease;
+    game.vz += ((f * Math.cos(a) - r * Math.sin(a)) / n * v - game.vz) * ease;
+    game.x += game.vx * dt; game.z += game.vz * dt;
+  }
+  if (game.target) aimAt(game.target);
+}
+function distance() {
+  let n = Math.random() * 100;
+  for (const [m, w] of DISTANCES) if ((n -= w) < 0) return m * (0.9 + Math.random() * 0.2);
+  return DISTANCES[0][0];
+}
+function spawn(now) {
+  const micro = game.mode === 'micro', m = micro ? MICRO.metres[0] + Math.random() * (MICRO.metres[1] - MICRO.metres[0]) : distance();
+  if (game.mode !== 'move') game.yaw = game.pitch = 0;
+  let t;
+  do {
+    if (game.mode === 'flick') { // anywhere on the screen
+      const sx = (Math.random() * 2 - 1) * W * 0.42, sy = (Math.random() * 2 - 1) * H * 0.38, k = m / Math.hypot(sx, sy, F);
+      t = { x: game.x + sx * k, y: -sy * k, z: game.z + F * k };
+    } else if (micro) {
+      const a = Math.random() * 2 * Math.PI, d = MICRO.angle[0] + Math.random() * (MICRO.angle[1] - MICRO.angle[0]), y = rad(Math.cos(a) * d), p = rad(Math.sin(a) * d);
+      t = { x: game.x + m * Math.cos(p) * Math.sin(y), y: m * Math.sin(p), z: game.z + m * Math.cos(p) * Math.cos(y) };
+    } else { // around you, near head height, with some high and low ground
+      const a = rad(game.yaw + (Math.random() * 2 - 1) * 40);
+      t = { x: game.x + Math.sin(a) * m, y: Math.random() * 4 - 1.5, z: game.z + Math.cos(a) * m };
+    }
+    aimAt(t);
+  } while (Math.hypot(t.yaw - game.yaw, t.pitch - game.pitch) < (micro ? 1 : 8));
+  game.from = [game.yaw, game.pitch];
+  game.path = [[now, game.yaw, game.pitch]];
+  game.flash = null;
+  game.target = Object.assign(t, { born: now });
+}
+
+// ---------- Aiming ----------
+document.addEventListener('mousemove', e => {
+  if (!game || !document.pointerLockElement) return;
+  const now = performance.now();
+  if (e.movementX || e.movementY) game.lastMove = now;
+  if ((game.mode === 'flick' || game.mode === 'micro') && !game.target) return; // ignored between targets
+  game.yaw += e.movementX * YAW * game.sens;
+  game.pitch = Math.max(-89, Math.min(89, game.pitch - e.movementY * YAW * game.sens));
+  if (game.target) game.path.push([now, game.yaw, game.pitch]);
+});
+
+// 1 means exactly on the head, 1.1 means 10% too far
+function flickPos(yaw, pitch, t) {
+  const ty = t.yaw - game.from[0], tp = t.pitch - game.from[1], y = yaw - game.from[0], p = pitch - game.from[1], n = ty * ty + tp * tp;
+  return { along: (y * ty + p * tp) / n, across: (p * ty - y * tp) / n, need: Math.sqrt(n) };
+}
+// First stop: the first moment after top speed when the mouse nearly halts
+function firstStop(path, t) {
+  const at = p => flickPos(p[1], p[2], t).along, end = path[path.length - 1], pts = [];
+  for (let time = path[0][0], i = 0; time <= end[0] + 16; time += 16) {
+    while (i + 1 < path.length && path[i + 1][0] <= time) i++;
+    pts.push(path[i]);
+  }
+  const v = pts.slice(1).map((p, i) => Math.hypot(p[1] - pts[i][1], p[2] - pts[i][2])), top = Math.max(...v);
+  for (let i = v.indexOf(top) + 1; i < v.length; i++) if (v[i] < top * 0.12 && at(pts[i]) > 0.5) return at(pts[i]);
+  return at(end);
+}
+
+document.addEventListener('mousedown', e => {
+  if (!game || !document.pointerLockElement || e.button !== 0 || !game.target) return;
+  const t = game.target, now = performance.now();
+  step(now);
+  const pos = flickPos(game.yaw, game.pitch, t), p = project(t);
+  const hit = !!p && Math.hypot(p.x - W / 2, p.y - H / 2) <= headR(t);
+  if (!hit && pos.along < 0.2) return; // stray click before the flick
+  game.path.push([now, game.yaw, game.pitch]);
+  game.shots.push({ ...pos, hit, stop: firstStop(game.path, t), ms: now - t.born });
+  game.flash = { ...t, good: hit };
+  game.target = null;
+  if (game.shots.length >= game.goal) return finish();
+  game.spawnAt = now + 500 + Math.random() * 500;
+});
+
+// ---------- Drawing ----------
+function line3(a, b) {
+  let p = cam(...a), q = cam(...b);
+  if (p[2] < 0.1 && q[2] < 0.1) return;
+  if (p[2] < 0.1) [p, q] = [q, p];
+  if (q[2] < 0.1) { const k = (p[2] - 0.1) / (p[2] - q[2]); q = p.map((v, i) => v + (q[i] - v) * k); }
+  const s = flat(p), e = flat(q);
+  cx.moveTo(s.x, s.y); cx.lineTo(e.x, e.y);
+}
+function frame() {
+  if (!game) return;
+  const now = performance.now();
+  step(now);
+  if (game.mode !== 'check' && !game.target) {
+    const free = game.mode === 'move';
+    if (game.flash && game.spawnAt - now < 350) { game.flash = null; game.yaw = game.pitch = 0; } // reset the view
+    if (now >= game.spawnAt && (free || now - game.lastMove > 120)) spawn(now); // standing modes wait for a still hand
+  }
+  const horizon = Math.max(0, Math.min(H, H / 2 + F * Math.tan(rad(game.pitch))));
+  cx.fillStyle = '#56616b'; cx.fillRect(0, 0, W, H);
+  cx.fillStyle = '#6b665c'; cx.fillRect(0, horizon, W, H - horizon);
+  cx.strokeStyle = 'rgba(0,0,0,.22)'; cx.lineWidth = 1; cx.beginPath();
+  const gx = Math.round(game.x / 4) * 4, gz = Math.round(game.z / 4) * 4;
+  for (let i = -60; i <= 60; i += 4) { line3([gx + i, -EYE, gz - 60], [gx + i, -EYE, gz + 60]); line3([gx - 60, -EYE, gz + i], [gx + 60, -EYE, gz + i]); }
+  for (let a = 0; a < 360; a += 15) { const x = game.x + 500 * Math.sin(rad(a)), z = game.z + 500 * Math.cos(rad(a)); line3([x, 0, z], [x, 700, z]); }
+  cx.stroke();
+
+  const t = game.target || game.flash;
+  if (t) {
+    const s = project(t);
+    if (s) {
+      cx.fillStyle = game.target ? '#ff4a3d' : t.good ? '#7dff9a' : '#1d1d1d';
+      cx.beginPath(); cx.arc(s.x, s.y, headR(t), 0, 7); cx.fill();
+    }
+    if (game.target && (!s || s.x < 0 || s.x > W)) { // you turned away: show which side it's on
+      cx.fillStyle = '#ff4a3d'; cx.font = '700 40px system-ui, sans-serif'; cx.textAlign = 'center';
+      cx.fillText(t.yaw > game.yaw ? '›' : '‹', t.yaw > game.yaw ? W - 30 : 30, H / 2);
+    }
+  }
+  const k = Math.max(1, Math.round(H / 1080)), th = CROSS.thickness * k, L = CROSS.length * k, g = CROSS.gap * k;
+  const x = Math.round(W / 2), y = Math.round(H / 2), h = th / 2;
+  cx.fillStyle = CROSS.color;
+  cx.fillRect(x - h - g - L, y - h, L, th); cx.fillRect(x + h + g, y - h, L, th);
+  cx.fillRect(x - h, y - h - g - L, th, L); cx.fillRect(x - h, y + h + g, th, L);
+  if (g === 0) cx.fillRect(x - h, y - h, th, th);
+
+  cx.textAlign = 'center'; cx.fillStyle = '#fff';
+  if (game.mode === 'check') {
+    cx.font = '600 40px system-ui, sans-serif'; cx.fillText(`${game.yaw.toFixed(0)}°`, W / 2, H * 0.3);
+    cx.font = '18px system-ui, sans-serif';
+    cx.fillText(`Slide your mouse ${cm360().toFixed(1)} cm in a straight line. This should read about 360°.`, W / 2, H * 0.3 + 40);
+    cx.fillText('Press Esc to go back.', W / 2, H * 0.3 + 68);
+  } else {
+    cx.font = '16px system-ui, sans-serif';
+    cx.fillText(`${Math.min(game.goal, game.shots.length + 1)} of ${game.goal}`, W / 2, 30);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- Results ----------
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function measure(shots, mode) {
+  const used = shots.filter(s => mode !== 'move' || s.need >= 3), a = (used.length ? used : shots).map(s => s.along), r = median(a); // skip targets you walked onto
+  const spread = 1.4826 * median(a.map(v => Math.abs(v - r)));
+  return { r, spread, se: 1.2533 * spread / Math.sqrt(a.length), stop: median(shots.map(s => s.stop)),
+    hits: shots.filter(s => s.hit).length / shots.length, ms: median(shots.map(s => s.ms)) };
+}
+// The three modes count equally. 10% too far means about 10% less sens, at most 20% per round.
+function combine(d, sens) {
+  const all = ORDER.map(m => d[m]), r = all.reduce((n, a) => n + a.r, 0) / all.length;
+  const margin = Math.max(0.01, 2 * Math.sqrt(all.reduce((n, a) => n + a.se ** 2, 0)) / all.length);
+  const change = Math.abs(r - 1) > margin;
+  return { r, change, hits: all.reduce((n, a) => n + a.hits, 0) / all.length, next: change ? Number((sens * Math.max(0.8, Math.min(1.2, 1 / r))).toFixed(3)) : sens };
+}
+
+// If the log holds a sens that lands short and a higher one that goes too far, the answer sits between them
+function fromLog(c) {
+  if (!c.change) return c;
+  const pts = [{ e: cfg.sens * cfg.dpi, r: c.r }, ...history.filter(h => h.kind === 'test').slice(0, 10).map(h => ({ e: h.sens * h.dpi, r: h.r }))];
+  const low = pts.filter(p => p.r < 1).sort((a, b) => b.e - a.e)[0], high = pts.filter(p => p.r > 1).sort((a, b) => a.e - b.e)[0];
+  if (!low || !high || low.e >= high.e) return c;
+  const k = (1 - low.r) / (high.r - low.r), next = low.e * (high.e / low.e) ** k / cfg.dpi;
+  return { ...c, next: Number(next.toFixed(3)), between: [low.e, high.e].map(e => Number((e / cfg.dpi).toFixed(3))) };
+}
+
+function finish() {
+  const { shots, mode, trial } = game, wasRaw = raw;
+  game = null;
+  document.exitPointerLock(); leaveFull();
+  if (trial) { tune.tried[trial.side] = measure(shots, mode); drawTune(); return show('tune'); }
+  lastMode = mode;
+  const a = done[mode] = measure(shots, mode);
+  save('fs-done', done);
+  const left = ORDER.filter(m => !done[m]);
+  $('tune-go').style.display = left.length ? 'none' : '';
+  if (left.length) {
+    $('label').textContent = `${ORDER.length - left.length} of ${ORDER.length} modes done`;
+    $('sens-out').textContent = landing(a.r)[0].toUpperCase() + landing(a.r).slice(1);
+    $('why').textContent = `That's where your shots typically landed in ${MODES[mode].name}. You get a sens once all three are done.`;
+    $('go').textContent = `Next: ${MODES[left[0]].name}`; goAction = () => begin(left[0]);
+  } else {
+    const c = fromLog(combine(done, cfg.sens));
+    history.unshift({ kind: 'test', at: new Date().toISOString(), modes: ORDER.map(m => done[m].r), sens: cfg.sens, dpi: cfg.dpi, r: c.r, hits: c.hits, next: c.next });
+    save('fs-history', history); syncLog();
+    $('label').textContent = c.change ? `You played on ${cfg.sens}. Try` : 'Stay on';
+    $('sens-out').textContent = c.next;
+    $('why').textContent = c.change
+      ? `Across the three modes your shots landed ${landing(c.r)}, so your sens looks too ${c.r > 1 ? 'high' : 'low'}. ${c.between ? `Your log shows ${c.between[0]} landing short and ${c.between[1]} going too far, so this sits between them. ` : ''}Play all three again on ${c.next} to confirm it.`
+      : `Across the three modes your shots landed ${landing(c.r)}, which is within normal wobble. There's no clear reason to change.`;
+    $('go').textContent = c.change ? `Test ${c.next}` : 'Test again';
+    goAction = () => { $('sens').value = c.next; done = {}; save('fs-done', done); begin(ORDER[0]); };
+  }
+  if (!wasRaw) $('why').textContent += ' Your browser gave no raw mouse input, so mouse acceleration may have affected this. Use Chrome or Edge.';
+  $('three').tBodies[0].innerHTML = ORDER.map(m => `<tr><td>${MODES[m].name}</td><td style="text-align:right">${done[m] ? landing(done[m].r) : 'not played'}</td></tr>`).join('');
+  $('last').textContent = `${MODES[mode].name} in detail`;
+  $('stats').innerHTML = [
+    ['Hits', `${Math.round(a.hits * 100)}%`],
+    ['Where you clicked', landing(a.r)],
+    ['Where the mouse first stopped', landing(a.stop)],
+    ['Typical spread', `±${(a.spread * 100).toFixed(0)}% of the flick`],
+    ['Time per target', `${Math.round(a.ms)} ms`],
+  ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  drawHistory(); show('results'); plot(shots);
+}
+function drawHistory() {
+  $('clear').parentNode.style.display = gh.token ? 'none' : ''; // with GitHub on, the file is the record
+  $('past').style.display = history.length ? '' : 'none';
+  $('hist').innerHTML = history.slice(0, 20).map(h => `<tr><td>${+h.sens}</td><td>${+h.dpi}</td><td>${h.kind === 'test' ? landing(h.r) : 'by feel'}</td><td>${h.kind === 'test' ? Math.round(h.hits * 100) + '%' : ''}</td><td>${h.next === h.sens ? 'stay' : 'try ' + +h.next}</td></tr>`).join('');
+}
+function plot(shots) {
+  const c = $('plot'), d = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight, g = c.getContext('2d');
+  c.width = w * d; c.height = h * d; g.scale(d, d);
+  const off = shots.map(s => Math.max(Math.abs(s.along - 1), Math.abs(s.across) * w / h)).sort((a, b) => a - b);
+  const k = (w / 2 - 14) / Math.max(0.15, off[Math.floor(off.length * 0.9)]); // the wildest shots sit at the edge
+  const clip = (v, m) => Math.max(-m, Math.min(m, v));
+  g.strokeStyle = '#39414a'; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();
+  for (const s of shots) { g.fillStyle = s.hit ? '#7dff9a' : '#ffb454'; g.beginPath(); g.arc(w / 2 + clip((s.along - 1) * k, w / 2 - 6), h / 2 - clip(s.across * k, h / 2 - 6), 4, 0, 7); g.fill(); }
+  g.strokeStyle = '#eef1f4'; g.lineWidth = 2; g.beginPath(); g.arc(w / 2, h / 2, 8, 0, 7); g.stroke();
+  g.fillStyle = '#a4adb7'; g.font = '13px system-ui, sans-serif'; g.fillText('short', 10, 20); g.textAlign = 'right'; g.fillText('too far', w - 10, 20);
+}
+// ---------- Log file on GitHub ----------
+const LOG = 'sensitivity-log.csv', HEAD = 'time,kind,sens,dpi,' + ORDER.map(m => m + '_off_%').join(',') + ',overall_off_%,hits_%,suggested_sens';
+let gh = load('fs-github', { repo: '', token: '' });
+if (!gh.repo && location.hostname.endsWith('.github.io')) gh.repo = location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || location.hostname);
+$('repo').value = gh.repo; $('token').value = gh.token;
+const say = t => document.querySelectorAll('.log').forEach(e => { e.textContent = t; });
+const toRow = h => [h.at, h.kind, h.sens, h.dpi, ...(h.kind === 'test' ? [...h.modes.map(off), off(h.r), Math.round(h.hits * 100)] : ['', '', '', '', '']), h.next].join(',');
+function fromRow(line) {
+  const c = line.trim().split(','), n = i => Number(c[i]), pc = i => 1 + n(i) / 100;
+  if (c.length !== 10 || !(n(2) > 0) || !(n(3) > 0) || !(n(9) > 0)) return null; // header or a line it can't read
+  return { logged: true, at: c[0], kind: c[1] === 'test' ? 'test' : 'feel', sens: n(2), dpi: n(3), modes: [pc(4), pc(5), pc(6)], r: pc(7), hits: n(8) / 100, next: n(9) };
+}
+const off = r => ((r - 1) * 100).toFixed(1);
+let syncing = false;
+async function syncLog() {
+  if (!gh.token || !gh.repo || syncing) return;
+  syncing = true; say('Checking your GitHub log…');
+  try {
+    const url = `https://api.github.com/repos/${gh.repo}/contents/${LOG}`, headers = { Authorization: `Bearer ${gh.token}`, Accept: 'application/vnd.github+json' };
+    const got = await fetch(url, { headers, cache: 'no-store' });
+    if (!got.ok && got.status !== 404) throw got.status;
+    const old = got.ok ? await got.json() : null, rows = history.filter(h => !h.logged).reverse();
+    let text = old ? atob(old.content.replace(/\s/g, '')) : HEAD + '\n';
+    if (text && !text.endsWith('\n')) text += '\n';
+    const saved = text.split('\n').map(fromRow).filter(Boolean).reverse();
+    const merge = () => { history = [...history.filter(h => !h.logged), ...saved]; save('fs-history', history); drawHistory(); };
+    if (old && !rows.length) { merge(); say(`Connected. Read ${saved.length} past result${saved.length === 1 ? '' : 's'} from ${LOG}.`); return; }
+    text += rows.map(h => toRow(h) + '\n').join('');
+    const put = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({ message: 'Log sensitivity result', content: btoa(text), ...(old && { sha: old.sha }) }) });
+    if (!put.ok) throw put.status;
+    rows.forEach(h => { h.logged = true; saved.unshift(h); }); merge();
+    say(rows.length ? `Saved to ${LOG} in ${gh.repo}.` : `Connected. ${LOG} was created.`);
+  } catch (e) {
+    say('Not saved to GitHub. ' + (e === 401 ? 'The token is wrong or has expired.' : e === 403 || e === 404 ? 'Check the repo name, and that the token can read and write its contents.' : e === 409 ? 'The file changed at the same moment. Press Connect to try again.' : 'Check your connection, then press Connect to try again.') + ' The result is still in this browser.');
+  } finally { syncing = false; }
+}
+$('connect').onclick = () => {
+  gh = { repo: $('repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/?$/, ''), token: $('token').value.trim() };
+  if (!/^[\w.-]+\/[\w.-]+$/.test(gh.repo) || !gh.token) return say('Enter the repo as username/repo, and a token.');
+  save('fs-github', gh); syncLog();
+};
+$('forget').onclick = () => { gh.token = ''; $('token').value = ''; save('fs-github', gh); say('Token removed from this browser.'); };
+if (gh.token) syncLog(); // read the log when the page opens
+
+// ---------- Fine-tuning by feel (the PSA method: try lower and higher, keep the better side, narrow) ----------
+let tune = null;
+function openTune() {
+  if (!readFields()) { show('menu'); $('err').textContent = 'Enter your Valorant sens first.'; return; }
+  tune = { base: cfg.sens, round: 0, tried: {} }; drawTune(); show('tune');
+}
+const side = s => Number((tune.base * (1 + (s === 'low' ? -1 : 1) * TUNE_STEPS[tune.round])).toFixed(3));
+function drawTune() {
+  const over = tune.round >= TUNE_STEPS.length;
+  $('t-err').textContent = '';
+  $('t-play').style.display = over ? 'none' : ''; $('t-test').style.display = over ? '' : 'none';
+  $('t-label').textContent = over ? 'Fine-tuned' : `Round ${tune.round + 1} of ${TUNE_STEPS.length}`;
+  $('t-title').textContent = over ? tune.base : 'Fine-tune by feel';
+  $('t-text').textContent = over ? 'This is the sens you narrowed down to by feel. Check it with the three modes.' : `Starting from ${tune.base}. Try both, then pick the one that felt better.`;
+  if (!over) document.querySelectorAll('[data-side]').forEach(b => {
+    const s = b.dataset.side, d = tune.tried[s];
+    b.innerHTML = `<span>Try ${side(s)}<small>${s === 'low' ? 'Lower' : 'Higher'} sens</small></span><span class="state">${d ? `${landing(d.r)}, ${Math.round(d.hits * 100)}% hits` : TUNE_TARGETS + ' flicks'}</span>`;
+  });
+}
+document.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => begin('flick', { side: b.dataset.side, sens: side(b.dataset.side) }); });
+document.querySelectorAll('[data-pick]').forEach(b => { b.onclick = () => {
+  if (!tune.tried.low || !tune.tried.high) { $('t-err').textContent = 'Try both first.'; return; }
+  if (b.dataset.pick !== 'same') tune.base = Number(((tune.base + side(b.dataset.pick)) / 2).toFixed(3));
+  tune.round++; tune.tried = {};
+  if (tune.round >= TUNE_STEPS.length) {
+    history.unshift({ kind: 'feel', at: new Date().toISOString(), sens: cfg.sens, dpi: cfg.dpi, next: tune.base });
+    save('fs-history', history); syncLog();
+  }
+  drawTune();
+}; });
+$('tune-open').onclick = openTune;
+$('tune-go').onclick = () => { $('sens').value = history[0].next; openTune(); };
+$('t-back').onclick = () => show('menu');
+$('t-test').onclick = () => { $('sens').value = tune.base; begin(ORDER[0]); };
+$('go').onclick = () => goAction && goAction();
+$('same').onclick = () => begin(lastMode);
+$('clear').onclick = () => { history = []; save('fs-history', history); drawHistory(); };
+</script>
+</body>
+</html>
