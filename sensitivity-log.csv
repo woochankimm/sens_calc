@@ -1,1 +1,2 @@
-time,kind,sens,dpi,move_off_%,flick_off_%,micro_off_%,overall_off_%,hits_%,suggested_sens
+time,kind,sens,dpi,move_off_%,flick_off_%,micro_off_%,overall_off_%,hits_%,suggested_sens,multiplier,suggested_multiplier
+2026-12-28T00:26:03.591Z,test,0.29,800,0.9,5.8,25.1,10.6,16,0.262,,
